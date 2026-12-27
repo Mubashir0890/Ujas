@@ -1,0 +1,93 @@
+name: APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Loyihani tayyorlash
+        run: |
+          mkdir -p app/src/main/assets app/src/main/java/uz/horror app/src/admin/assets app/src/player/assets
+          cp index.html map.js app/src/main/assets/
+          C=https://cdn.jsdelivr.net/npm/three@0.147.0
+          curl -fsSL $C/build/three.min.js -o app/src/main/assets/three.min.js
+          curl -fsSL $C/examples/js/loaders/GLTFLoader.js -o app/src/main/assets/GLTFLoader.js
+          node -e 'const fs=require("fs"),a={},t={glb:"model/gltf-binary",jpg:"image/jpeg",png:"image/png",mp3:"audio/mpeg",m4a:"audio/mp4",ogg:"audio/ogg"};if(fs.existsSync("assets"))for(const f of fs.readdirSync("assets")){const m=t[f.split(".").pop().toLowerCase()];if(m)a[f]="data:"+m+";base64,"+fs.readFileSync("assets/"+f,"base64")}fs.writeFileSync("app/src/main/assets/models.js","window.FILES="+JSON.stringify(a))'
+          echo 'window.ADMIN=true' > app/src/admin/assets/admin.js
+          echo 'window.ADMIN=false' > app/src/player/assets/admin.js
+          cat > settings.gradle <<'X'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          X
+          cat > app/build.gradle <<'X'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+            namespace 'uz.horror'
+            compileSdk 34
+            defaultConfig { applicationId 'uz.horror'; minSdk 24; targetSdk 34; versionCode 1; versionName '1.0' }
+            flavorDimensions 'kind'
+            productFlavors {
+              admin { dimension 'kind'; applicationIdSuffix '.admin'; resValue 'string', 'app_name', 'Uy Admin' }
+              player { dimension 'kind'; resValue 'string', 'app_name', 'Qorongi Uy' }
+            }
+          }
+          X
+          cat > app/src/main/AndroidManifest.xml <<'X'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <application android:label="@string/app_name">
+              <activity android:name=".Main" android:exported="true" android:screenOrientation="sensorLandscape"
+                android:configChanges="orientation|screenSize|keyboardHidden"
+                android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          X
+          cat > app/src/main/java/uz/horror/Main.java <<'X'
+          package uz.horror;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.webkit.WebView;
+          import android.webkit.WebChromeClient;
+          import android.webkit.ValueCallback;
+          import android.content.Intent;
+          import android.net.Uri;
+          public class Main extends Activity {
+            ValueCallback<Uri[]> cb;
+            protected void onActivityResult(int req, int res, Intent data) {
+              if (cb != null) cb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data));
+              cb = null;
+            }
+            protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              WebView w = new WebView(this);
+              w.getSettings().setJavaScriptEnabled(true);
+              w.getSettings().setDomStorageEnabled(true);
+              w.getSettings().setMediaPlaybackRequiresUserGesture(false);
+              w.setWebChromeClient(new WebChromeClient() {
+                public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> c, FileChooserParams p) {
+                  if (cb != null) cb.onReceiveValue(null);
+                  cb = c;
+                  Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                  i.addCategory(Intent.CATEGORY_OPENABLE);
+                  i.setType("*/*");
+                  startActivityForResult(i, 1);
+                  return true;
+                }
+              });
+              setContentView(w);
+              w.loadUrl("file:///android_asset/index.html");
+            }
+          }
+          X
+      - run: gradle assemblePlayerDebug
+      - uses: actions/upload-artifact@v4
+        with: { name: apk, path: app/build/outputs/apk/**/*.apk }
